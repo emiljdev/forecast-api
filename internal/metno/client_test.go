@@ -259,17 +259,19 @@ func forecastAt(t *testing.T, client *metno.Client, location weather.Location, s
 }
 
 func forecastResponse(start time.Time) http.Response {
-	body := fmt.Sprintf(`{"properties":{
+	return http.Response{
+		StatusCode: http.StatusOK,
+		Header:     make(http.Header),
+		Body:       io.NopCloser(strings.NewReader(forecastJSON(start))),
+	}
+}
+
+func forecastJSON(start time.Time) string {
+	return fmt.Sprintf(`{"properties":{
 		"meta":{"updated_at":%q,"units":{"air_temperature":"celsius","wind_speed":"m/s"}},
 		"timeseries":[
 			{"time":%q,"data":{"instant":{"details":{"air_temperature":0,"wind_speed":0}}}},
 			{"time":%q,"data":{"instant":{"details":{"air_temperature":-3.5,"wind_speed":7.2}}}}
 		]}}`, time.Now().UTC().Add(-4*time.Hour).Format(time.RFC3339),
 		start.UTC().Format(time.RFC3339), start.UTC().Add(6*time.Hour).Format(time.RFC3339))
-
-	return http.Response{
-		StatusCode: http.StatusOK,
-		Header:     make(http.Header),
-		Body:       io.NopCloser(strings.NewReader(body)),
-	}
 }
