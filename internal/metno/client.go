@@ -19,6 +19,7 @@ import (
 const (
 	requestsPerSecond = 15
 	burstCapacity     = 4
+	refreshReserve    = 2
 
 	capacityRetryDelay = time.Second
 	minThrottlePause   = time.Minute
@@ -71,7 +72,7 @@ func New(contact string, transport http.RoundTripper) (*Client, error) {
 	return client, nil
 }
 
-// Series shares one MET request across events at the same location.
+// Series serves fresh forecasts while a shared request checks for updates.
 func (c *Client) Series(ctx context.Context, location weather.Location) (weather.Series, error) {
 	if err := ctx.Err(); err != nil {
 		return weather.Series{}, err
@@ -85,12 +86,7 @@ func (c *Client) Series(ctx context.Context, location weather.Location) (weather
 		return weather.Series{}, weather.ErrInvalidLocation
 	}
 
-	key := venueFor(location)
-	if entry, ok := c.cachedEntry(key); ok {
-		return c.freshSeries(entry)
-	}
-
-	return c.waitForRefresh(ctx, key)
+	return c.lookup(ctx, venueFor(location))
 }
 
 // Close cancels active requests and waits for them to finish.
@@ -102,12 +98,26 @@ func (c *Client) Close() {
 	c.active.Wait()
 }
 
-func (c *Client) waitForRefresh(ctx context.Context, key venue) (weather.Series, error) {
-	address := key.forecastURL()
-	results := c.refreshes.DoChan(address, func() (any, error) {
-		return c.refreshForecast(key, address)
-	})
+func (c *Client) lookup(ctx context.Context, key venue) (weather.Series, error) {
+	c.mu.Lock()
+	entry := c.entries[key]
+	c.mu.Unlock()
 
+	if time.Now().Before(entry.nextCheck) {
+		return c.freshSeries(entry)
+	}
+
+	if entry.series.Fresh() {
+		if !entry.refreshing {
+			c.startRefresh(key)
+		}
+		return entry.series, nil
+	}
+
+	return c.waitForRefresh(ctx, c.startRefresh(key))
+}
+
+func (c *Client) waitForRefresh(ctx context.Context, results <-chan singleflight.Result) (weather.Series, error) {
 	select {
 	case <-ctx.Done():
 		return weather.Series{}, ctx.Err()

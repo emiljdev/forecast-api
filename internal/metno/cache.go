@@ -4,10 +4,15 @@ import (
 	"maps"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/emiljdev/forecast-api/internal/weather"
 )
 
-const maxLocations = 180_000
+const (
+	maxLocations      = 180_000
+	revalidationGrace = time.Minute
+)
 
 type cacheEntry struct {
 	series       weather.Series
@@ -17,12 +22,11 @@ type cacheEntry struct {
 	refreshing   bool
 }
 
-func (c *Client) cachedEntry(key venue) (cacheEntry, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	entry := c.entries[key]
-	return entry, time.Now().Before(entry.nextCheck)
+func (c *Client) startRefresh(key venue) <-chan singleflight.Result {
+	address := key.forecastURL()
+	return c.refreshes.DoChan(address, func() (any, error) {
+		return c.refreshForecast(key, address)
+	})
 }
 
 func (c *Client) refreshForecast(key venue, address string) (cacheEntry, error) {
@@ -59,9 +63,12 @@ func (c *Client) beginRefresh(key venue) (cacheEntry, error) {
 	if now.Before(entry.nextCheck) {
 		return entry, nil
 	}
-	if !c.takeRequestToken(now) {
+	if !c.takeRequestToken(now, entry.hasForecast()) {
 		entry.refreshErr = errBusy
-		entry.nextCheck = now.Add(capacityRetryDelay)
+		entry.nextCheck = later(now.Add(capacityRetryDelay), c.pausedUntil)
+		if exists {
+			c.entries[key] = entry
+		}
 		return entry, nil
 	}
 
@@ -74,8 +81,7 @@ func (c *Client) beginRefresh(key venue) (cacheEntry, error) {
 func (c *Client) makeCacheSpace(now time.Time) bool {
 	if !now.Before(c.nextCleanup) {
 		maps.DeleteFunc(c.entries, func(_ venue, entry cacheEntry) bool {
-			freshUntil := entry.series.CheckedAt.Add(weather.MaxCheckAge)
-			return !entry.refreshing && !now.Before(entry.nextCheck) && now.After(freshUntil)
+			return !entry.refreshing && !now.Before(entry.removableAt())
 		})
 		c.nextCleanup = now.Add(time.Minute)
 	}
@@ -96,4 +102,17 @@ func (c *Client) freshSeries(entry cacheEntry) (weather.Series, error) {
 	c.mu.Unlock()
 
 	return weather.Series{}, &weather.RetryError{Err: entry.refreshErr, At: retryAt}
+}
+
+func (entry cacheEntry) hasForecast() bool {
+	return !entry.series.CheckedAt.IsZero()
+}
+
+func (entry cacheEntry) removableAt() time.Time {
+	if !entry.hasForecast() {
+		return entry.nextCheck
+	}
+
+	freshUntil := entry.series.CheckedAt.Add(weather.MaxCheckAge)
+	return later(freshUntil, entry.nextCheck).Add(revalidationGrace)
 }

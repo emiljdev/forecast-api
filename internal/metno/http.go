@@ -16,6 +16,8 @@ import (
 	"github.com/emiljdev/forecast-api/internal/weather"
 )
 
+type refreshKey struct{}
+
 type warnings struct {
 	requestFailed    rate.Sometimes
 	responseRejected rate.Sometimes
@@ -33,7 +35,7 @@ func newWarnings() warnings {
 }
 
 func (c *Client) updateCacheEntry(ctx context.Context, address string, interval time.Duration, entry *cacheEntry) error {
-	resp, err := c.requestForecast(ctx, address, entry.lastModified)
+	resp, err := c.requestForecast(ctx, address, entry)
 	now := time.Now().UTC()
 	entry.nextCheck = now.Add(interval)
 	if err != nil {
@@ -57,15 +59,19 @@ func (c *Client) updateCacheEntry(ctx context.Context, address string, interval 
 	return nil
 }
 
-func (c *Client) requestForecast(ctx context.Context, address, lastModified string) (*http.Response, error) {
+func (c *Client) requestForecast(ctx context.Context, address string, entry *cacheEntry) (*http.Response, error) {
+	if entry.hasForecast() {
+		ctx = context.WithValue(ctx, refreshKey{}, true)
+	}
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return nil, fmt.Errorf("build MET request: %w", err)
 	}
 
 	req.Header.Set("User-Agent", c.userAgent)
-	if lastModified != "" {
-		req.Header.Set("If-Modified-Since", lastModified)
+	if entry.lastModified != "" {
+		req.Header.Set("If-Modified-Since", entry.lastModified)
 	}
 
 	resp, err := c.httpClient.Do(req)
@@ -152,17 +158,25 @@ func (c *Client) checkRedirect(req *http.Request, via []*http.Request) error {
 		return errors.New("invalid MET redirect")
 	}
 
+	refresh, _ := req.Context().Value(refreshKey{}).(bool)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if !c.takeRequestToken(time.Now()) {
+	if !c.takeRequestToken(time.Now(), refresh) {
 		return errBusy
 	}
 	return nil
 }
 
-func (c *Client) takeRequestToken(now time.Time) bool {
-	return !now.Before(c.pausedUntil) && c.budget.AllowN(now, 1)
+func (c *Client) takeRequestToken(now time.Time, refresh bool) bool {
+	if now.Before(c.pausedUntil) {
+		return false
+	}
+	if !refresh && c.budget.TokensAt(now) < refreshReserve+1 {
+		return false
+	}
+
+	return c.budget.AllowN(now, 1)
 }
 
 func lastModifiedHeader(header http.Header, now time.Time) string {

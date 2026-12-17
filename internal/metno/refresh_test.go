@@ -54,7 +54,6 @@ func TestLongerPauseDelaysRetriesAtOtherVenues(t *testing.T) {
 			retryResponse(http.StatusServiceUnavailable, delaySeconds(time.Hour)),
 			retryResponse(http.StatusTooManyRequests, delaySeconds(2*time.Hour)),
 		)
-		bergen := weather.Location{Latitude: 60.39, Longitude: 5.32}
 
 		checkRetryAt(t, client, oslo, time.Now().Add(time.Hour))
 		time.Sleep(10 * time.Minute)

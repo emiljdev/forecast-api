@@ -16,7 +16,11 @@ import (
 	"github.com/emiljdev/forecast-api/internal/weather"
 )
 
-var oslo = weather.Location{Latitude: 59.912399, Longitude: 10.7500001}
+var (
+	oslo   = weather.Location{Latitude: 59.912399, Longitude: 10.7500001}
+	bergen = weather.Location{Latitude: 60.39, Longitude: 5.32}
+	sydney = weather.Location{Latitude: -33.8688, Longitude: 151.2093}
+)
 
 func TestEventsAtOneVenueShareOneRequest(t *testing.T) {
 	start := time.Now().UTC().Truncate(time.Second).Add(time.Hour)
@@ -72,7 +76,12 @@ func TestRevalidationPreservesPublicationTime(t *testing.T) {
 			t.Fatal("forecast changed before expiry")
 		}
 
-		time.Sleep(2 * time.Hour)
+		time.Sleep(45 * time.Minute)
+		if cached := forecastAt(t, client, oslo, start); cached != first {
+			t.Fatal("expected the cached forecast while revalidating")
+		}
+		synctest.Wait()
+
 		confirmed := forecastAt(t, client, oslo, start)
 		if !confirmed.CheckedAt.Equal(time.Now()) || confirmed.UpdatedAt != first.UpdatedAt {
 			t.Errorf("304 should only renew the check time, got %+v", confirmed)
@@ -82,7 +91,6 @@ func TestRevalidationPreservesPublicationTime(t *testing.T) {
 
 func TestGlobalForecastExpiresBeforeNextCheck(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		sydney := weather.Location{Latitude: -33.8688, Longitude: 151.2093}
 		nextCheck := time.Now().Add(3 * time.Hour)
 		start := time.Now().Add(5 * time.Hour)
 		client := newClient(t, 2, func(*http.Request) http.Response {
@@ -106,7 +114,6 @@ func TestThrottlingPausesOtherVenues(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		throttled := http.Response{StatusCode: http.StatusTooManyRequests, Body: http.NoBody}
 		client := clientWithResponses(t, throttled)
-		bergen := weather.Location{Latitude: 60.39, Longitude: 5.32}
 
 		checkRetryAt(t, client, oslo, time.Now().Add(30*time.Minute))
 		checkRetryAt(t, client, bergen, time.Now().Add(time.Minute))
