@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -11,10 +12,14 @@ import (
 	"time"
 
 	"github.com/emiljdev/forecast-api/internal/api"
+	"github.com/emiljdev/forecast-api/internal/metno"
 )
+
+const metAttribution = "Weather data from MET Norway, selected from Locationforecast (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/)"
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:8080", "HTTP listen address")
+	demo := flag.Bool("demo", false, "use synthetic weather without contacting MET")
 	flag.Parse()
 
 	if flag.NArg() != 0 {
@@ -24,7 +29,7 @@ func main() {
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := run(ctx, *addr)
+	err := run(ctx, *addr, *demo)
 	stop()
 
 	if err != nil {
@@ -33,17 +38,30 @@ func main() {
 	}
 }
 
-func run(ctx context.Context, addr string) error {
-	server := &http.Server{
+func run(ctx context.Context, addr string, demo bool) error {
+	server := newServer(addr)
+	if demo {
+		server.Handler = api.New(demoSource{}, "Synthetic demo data")
+	} else {
+		client, err := metno.New(os.Getenv("MET_CONTACT"), http.DefaultTransport)
+		if err != nil {
+			return fmt.Errorf("configure MET_CONTACT: %w", err)
+		}
+		defer client.Close()
+
+		server.Handler = api.New(client, metAttribution)
+	}
+
+	slog.Info("starting forecast-api", "addr", addr, "demo", demo)
+	return serve(ctx, server)
+}
+
+func newServer(addr string) *http.Server {
+	return &http.Server{
 		Addr:              addr,
-		Handler:           api.New(demoSource{}, "Synthetic demo data"),
 		ReadHeaderTimeout: 3 * time.Second,
 		ReadTimeout:       5 * time.Second,
 		WriteTimeout:      10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-
-	slog.Info("starting forecast-api with synthetic weather", "addr", addr)
-
-	return serve(ctx, server)
 }

@@ -14,7 +14,6 @@ func (demoSource) Series(context.Context, weather.Location) (weather.Series, err
 	checkedAt := time.Now().UTC()
 	publishedAt := checkedAt.Truncate(time.Hour)
 
-	// Include the hours on both sides of the seven-day window.
 	points := make([]weather.Point, weather.EventWindow/time.Hour+2)
 	for i := range points {
 		points[i] = weather.Point{
