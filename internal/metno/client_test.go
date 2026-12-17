@@ -114,6 +114,24 @@ func TestThrottlingPausesOtherVenues(t *testing.T) {
 	}
 }
 
+func BenchmarkCachedEvent(b *testing.B) {
+	event := weather.Event{Location: oslo, Start: time.Now().Add(time.Hour)}
+	client := newClient(b, 1, func(*http.Request) http.Response {
+		return forecastResponse(event.Start)
+	})
+
+	ctx := b.Context()
+	if _, err := event.ForecastAtStart(ctx, client); err != nil {
+		b.Fatal(err)
+	}
+
+	for b.Loop() {
+		if _, err := event.ForecastAtStart(ctx, client); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 type metTransport func(*http.Request) http.Response
 
 func (send metTransport) RoundTrip(r *http.Request) (*http.Response, error) {

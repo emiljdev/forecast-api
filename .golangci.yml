@@ -1,0 +1,38 @@
+version: "2"
+
+linters:
+  enable:
+    - bodyclose
+    - contextcheck
+    - copyloopvar
+    - durationcheck
+    - errname
+    - errorlint
+    - gocritic
+    - misspell
+    - nilerr
+    - revive
+    - sloglint
+    - unconvert
+    - usestdlibvars
+    - whitespace
+  settings:
+    revive:
+      enable-default-rules: true
+      rules:
+        - name: package-comments
+          disabled: true
+        - name: exported
+          arguments:
+            - disableChecksOnTypes
+            - disableChecksOnVariables
+            - disableChecksOnConstants
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/emiljdev/forecast-api
