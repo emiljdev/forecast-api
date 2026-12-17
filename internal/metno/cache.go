@@ -1,6 +1,7 @@
 package metno
 
 import (
+	"errors"
 	"maps"
 	"time"
 
@@ -40,7 +41,11 @@ func (c *Client) refreshForecast(key venue, address string) (cacheEntry, error) 
 	entry.refreshing = false
 
 	c.mu.Lock()
-	c.entries[key] = entry
+	if !entry.hasForecast() && errors.Is(entry.refreshErr, errBusy) {
+		delete(c.entries, key)
+	} else {
+		c.entries[key] = entry
+	}
 	c.mu.Unlock()
 
 	return entry, nil
@@ -61,14 +66,6 @@ func (c *Client) beginRefresh(key venue) (cacheEntry, error) {
 	}
 
 	if now.Before(entry.nextCheck) {
-		return entry, nil
-	}
-	if !c.takeRequestToken(now, entry.hasForecast()) {
-		entry.refreshErr = errBusy
-		entry.nextCheck = later(now.Add(capacityRetryDelay), c.pausedUntil)
-		if exists {
-			c.entries[key] = entry
-		}
 		return entry, nil
 	}
 
@@ -97,10 +94,7 @@ func (c *Client) freshSeries(entry cacheEntry) (weather.Series, error) {
 		return weather.Series{}, weather.ErrStale
 	}
 
-	c.mu.Lock()
-	retryAt := later(entry.nextCheck, c.pausedUntil)
-	c.mu.Unlock()
-
+	retryAt := later(entry.nextCheck, c.limits.resumeTime())
 	return weather.Series{}, &weather.RetryError{Err: entry.refreshErr, At: retryAt}
 }
 

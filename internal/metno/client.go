@@ -11,19 +11,8 @@ import (
 	"time"
 
 	"golang.org/x/sync/singleflight"
-	"golang.org/x/time/rate"
 
 	"github.com/emiljdev/forecast-api/internal/weather"
-)
-
-const (
-	requestsPerSecond = 15
-	burstCapacity     = 4
-	refreshReserve    = 2
-
-	capacityRetryDelay = time.Second
-	minThrottlePause   = time.Minute
-	minForbiddenPause  = 15 * time.Minute
 )
 
 var (
@@ -33,6 +22,7 @@ var (
 
 type Client struct {
 	httpClient *http.Client
+	limits     *requestLimits
 	userAgent  string
 	lifetime   context.Context
 	cancel     context.CancelFunc
@@ -43,8 +33,6 @@ type Client struct {
 	mu          sync.Mutex
 	entries     map[venue]cacheEntry
 	nextCleanup time.Time
-	budget      *rate.Limiter
-	pausedUntil time.Time
 }
 
 // New creates a shared MET client identified by an email or contact URL.
@@ -55,21 +43,20 @@ func New(contact string, transport http.RoundTripper) (*Client, error) {
 	}
 
 	lifetime, cancel := context.WithCancel(context.Background())
-	client := &Client{
+	limits := newRequestLimits()
+	return &Client{
+		httpClient: &http.Client{
+			Transport:     transport,
+			Timeout:       5 * time.Second,
+			CheckRedirect: limits.checkRedirect,
+		},
+		limits:    limits,
 		userAgent: "forecast-api/1.0 " + contact,
 		lifetime:  lifetime,
 		cancel:    cancel,
 		entries:   make(map[venue]cacheEntry),
-		budget:    rate.NewLimiter(requestsPerSecond, burstCapacity),
 		warnings:  newWarnings(),
-	}
-	client.httpClient = &http.Client{
-		Transport:     transport,
-		Timeout:       5 * time.Second,
-		CheckRedirect: client.checkRedirect,
-	}
-
-	return client, nil
+	}, nil
 }
 
 // Series serves fresh forecasts while a shared request checks for updates.

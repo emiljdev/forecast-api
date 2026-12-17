@@ -87,15 +87,10 @@ func TestNewVenuesLeaveCapacityForTwoRefreshes(t *testing.T) {
 func TestRedirectedRefreshCanUseReservedCapacity(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now().Add(3 * time.Hour)
-		redirect := http.Response{
-			StatusCode: http.StatusTemporaryRedirect,
-			Header:     http.Header{"Location": {"/forecast"}},
-			Body:       http.NoBody,
-		}
 		client := clientWithResponses(t,
 			forecastResponse(start),
 			forecastResponse(start), forecastResponse(start),
-			redirect, forecastResponse(start),
+			redirectResponse(), forecastResponse(start),
 		)
 
 		forecastAt(t, client, oslo, start)

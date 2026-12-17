@@ -18,6 +18,14 @@ import (
 
 type refreshKey struct{}
 
+type requestResult struct {
+	at      time.Time
+	status  int
+	expires time.Time
+	retryAt time.Time
+	err     error
+}
+
 type warnings struct {
 	requestFailed    rate.Sometimes
 	responseRejected rate.Sometimes
@@ -35,28 +43,29 @@ func newWarnings() warnings {
 }
 
 func (c *Client) updateCacheEntry(ctx context.Context, address string, interval time.Duration, entry *cacheEntry) error {
-	resp, err := c.requestForecast(ctx, address, entry)
-	now := time.Now().UTC()
-	entry.nextCheck = now.Add(interval)
+	probe, err := c.limits.begin(entry.hasForecast())
 	if err != nil {
-		c.warnRequestFailure(err, entry.nextCheck)
-		return err
-	}
-	defer c.closeResponse(resp)
-
-	expires, _ := http.ParseTime(resp.Header.Get("Expires"))
-	retryAt := parseRetryAfter(resp.Header.Get("Retry-After"), now)
-	entry.nextCheck = later(entry.nextCheck, later(expires, retryAt))
-
-	if err := entry.applyResponse(resp, now); err != nil {
-		c.handleResponseError(resp.StatusCode, now, retryAt)
+		entry.nextCheck = later(time.Now().UTC().Add(capacityRetryDelay), c.limits.resumeTime())
 		return err
 	}
 
-	if entry.nextCheck.Add(time.Minute).Before(now.Add(weather.MaxCheckAge)) {
-		entry.nextCheck = entry.nextCheck.Add(rand.N(time.Minute))
+	resp, err := c.requestForecast(ctx, address, entry)
+	result := requestResult{at: time.Now().UTC(), err: err}
+	if resp != nil {
+		defer c.closeResponse(resp)
+		result.status = resp.StatusCode
+		result.expires, _ = http.ParseTime(resp.Header.Get("Expires"))
+		result.retryAt = parseRetryAfter(resp.Header.Get("Retry-After"), result.at)
+		result.err = entry.applyResponse(resp, result.at)
 	}
-	return nil
+
+	entry.nextCheck = result.nextCheck(interval)
+	if reason, until := c.limits.finish(probe, result); reason != "" {
+		slog.Warn(reason, "retry_at", until)
+	} else {
+		c.warnings.report(result, entry.nextCheck)
+	}
+	return result.err
 }
 
 func (c *Client) requestForecast(ctx context.Context, address string, entry *cacheEntry) (*http.Response, error) {
@@ -77,12 +86,6 @@ func (c *Client) requestForecast(ctx context.Context, address string, entry *cac
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("request MET forecast: %w", errors.Unwrap(err))
-	}
-
-	if resp.StatusCode == http.StatusNonAuthoritativeInfo {
-		c.warnings.deprecated.Do(func() {
-			slog.Warn("MET has deprecated this Locationforecast version")
-		})
 	}
 
 	return resp, nil
@@ -119,64 +122,35 @@ func (entry *cacheEntry) applyResponse(resp *http.Response, now time.Time) error
 	return nil
 }
 
-func (c *Client) warnRequestFailure(err error, retryAt time.Time) {
-	if errors.Is(err, context.Canceled) || errors.Is(err, errBusy) {
+func (result requestResult) nextCheck(interval time.Duration) time.Time {
+	earliest := later(result.at.Add(interval), later(result.expires, result.retryAt))
+	if result.err == nil && earliest.Add(time.Minute).Before(result.at.Add(weather.MaxCheckAge)) {
+		earliest = earliest.Add(rand.N(time.Minute))
+	}
+	return earliest
+}
+
+func (w *warnings) report(result requestResult, retryAt time.Time) {
+	if errors.Is(result.err, context.Canceled) {
+		return
+	}
+	if result.status == 0 {
+		w.requestFailed.Do(func() {
+			slog.Warn("MET request failed", "retry_at", retryAt)
+		})
 		return
 	}
 
-	c.warnings.requestFailed.Do(func() {
-		slog.Warn("MET request failed", "retry_at", retryAt)
-	})
-}
-
-func (c *Client) handleResponseError(status int, now, retryAt time.Time) {
-	switch status {
-	case http.StatusForbidden:
-		c.pauseRequests(now, later(now.Add(minForbiddenPause), retryAt), "MET refused access")
-	case http.StatusTooManyRequests:
-		c.pauseRequests(now, later(now.Add(minThrottlePause), retryAt), "MET throttled requests")
-	default:
-		c.warnings.responseRejected.Do(func() {
-			slog.Warn("MET response rejected", "status", status)
+	if result.status == http.StatusNonAuthoritativeInfo {
+		w.deprecated.Do(func() {
+			slog.Warn("MET has deprecated this Locationforecast version")
 		})
 	}
-}
-
-func (c *Client) pauseRequests(now, until time.Time, reason string) {
-	c.mu.Lock()
-	alreadyPaused := now.Before(c.pausedUntil)
-	c.pausedUntil = later(c.pausedUntil, until)
-	c.mu.Unlock()
-
-	if !alreadyPaused {
-		slog.Warn(reason, "retry_at", until)
+	if result.err != nil && result.status != http.StatusForbidden && result.status != http.StatusTooManyRequests {
+		w.responseRejected.Do(func() {
+			slog.Warn("MET response rejected", "status", result.status)
+		})
 	}
-}
-
-func (c *Client) checkRedirect(req *http.Request, via []*http.Request) error {
-	if req.URL.Scheme != "https" || len(via) >= 10 {
-		return errors.New("invalid MET redirect")
-	}
-
-	refresh, _ := req.Context().Value(refreshKey{}).(bool)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if !c.takeRequestToken(time.Now(), refresh) {
-		return errBusy
-	}
-	return nil
-}
-
-func (c *Client) takeRequestToken(now time.Time, refresh bool) bool {
-	if now.Before(c.pausedUntil) {
-		return false
-	}
-	if !refresh && c.budget.TokensAt(now) < refreshReserve+1 {
-		return false
-	}
-
-	return c.budget.AllowN(now, 1)
 }
 
 func lastModifiedHeader(header http.Header, now time.Time) string {
