@@ -21,10 +21,10 @@ fmt:
 lint:
 	golangci-lint fmt --diff
 	golangci-lint run
-
-verify: lint test race build
 	go vet ./...
 	go fix -diff ./...
+
+verify: lint test race build
 
 bench:
 	go test -run '^$$' -bench . -benchmem ./...
