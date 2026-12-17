@@ -19,6 +19,10 @@ import (
 const (
 	requestsPerSecond = 15
 	burstCapacity     = 4
+
+	capacityRetryDelay = time.Second
+	minThrottlePause   = time.Minute
+	minForbiddenPause  = 15 * time.Minute
 )
 
 var (
@@ -33,6 +37,7 @@ type Client struct {
 	cancel     context.CancelFunc
 	active     sync.WaitGroup
 	refreshes  singleflight.Group
+	warnings   warnings
 
 	mu          sync.Mutex
 	entries     map[venue]cacheEntry
@@ -55,6 +60,7 @@ func New(contact string, transport http.RoundTripper) (*Client, error) {
 		cancel:    cancel,
 		entries:   make(map[venue]cacheEntry),
 		budget:    rate.NewLimiter(requestsPerSecond, burstCapacity),
+		warnings:  newWarnings(),
 	}
 	client.httpClient = &http.Client{
 		Transport:     transport,
@@ -81,7 +87,7 @@ func (c *Client) Series(ctx context.Context, location weather.Location) (weather
 
 	key := venueFor(location)
 	if entry, ok := c.cachedEntry(key); ok {
-		return entry.freshSeries()
+		return c.freshSeries(entry)
 	}
 
 	return c.waitForRefresh(ctx, key)
@@ -110,7 +116,7 @@ func (c *Client) waitForRefresh(ctx context.Context, key venue) (weather.Series,
 			return weather.Series{}, result.Err
 		}
 
-		return result.Val.(cacheEntry).freshSeries()
+		return c.freshSeries(result.Val.(cacheEntry))
 	}
 }
 

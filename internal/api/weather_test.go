@@ -141,8 +141,37 @@ func TestForecastErrors(t *testing.T) {
 			if tc.err != nil && body["error"] != "forecast temporarily unavailable" {
 				t.Errorf("unexpected public error: %v", body["error"])
 			}
+			if got := response.Header().Get("Retry-After"); got != "" {
+				t.Errorf("got Retry-After %q without a known retry time", got)
+			}
 		})
 	}
+}
+
+func TestRetryAfterRoundsUpWithoutPassingEventStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Now().UTC()
+		const delay = time.Second + time.Nanosecond
+		source := sourceFunc(func(weather.Location) (weather.Series, error) {
+			return weather.Series{}, &weather.RetryError{Err: errors.New("upstream failure"), At: now.Add(delay)}
+		})
+
+		for _, tc := range []struct {
+			untilStart time.Duration
+			want       string
+		}{
+			{time.Second, ""},
+			{delay, ""},
+			{2 * time.Second, "2"},
+		} {
+			start := now.Add(tc.untilStart).Format(time.RFC3339Nano)
+			response := getWeather(source, "lat=59&lon=10&start="+start)
+			readResponse(t, response, http.StatusServiceUnavailable)
+			if got := response.Header().Get("Retry-After"); got != tc.want {
+				t.Errorf("event in %v: got Retry-After %q, want %q", tc.untilStart, got, tc.want)
+			}
+		}
+	})
 }
 
 type sourceFunc func(weather.Location) (weather.Series, error)

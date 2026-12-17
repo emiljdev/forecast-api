@@ -40,7 +40,7 @@ func (h forecastEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err != nil {
-		writeForecastError(w, err)
+		writeForecastError(w, err, event.Start)
 		return
 	}
 

@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/emiljdev/forecast-api/internal/weather"
@@ -35,7 +37,7 @@ func (h forecastEndpoint) writeForecast(w http.ResponseWriter, forecast weather.
 	})
 }
 
-func writeForecastError(w http.ResponseWriter, err error) {
+func writeForecastError(w http.ResponseWriter, err error, start time.Time) {
 	switch {
 	case errors.Is(err, weather.ErrInvalidLocation):
 		writeError(w, http.StatusBadRequest, "invalid_request", weather.ErrInvalidLocation.Error())
@@ -46,7 +48,21 @@ func writeForecastError(w http.ResponseWriter, err error) {
 	case errors.Is(err, weather.ErrStale):
 		writeError(w, http.StatusNotFound, "recheck_pending", weather.ErrStale.Error())
 	default:
+		setRetryAfter(w, err, start)
 		writeError(w, http.StatusServiceUnavailable, "forecast_unavailable", "forecast temporarily unavailable")
+	}
+}
+
+func setRetryAfter(w http.ResponseWriter, err error, start time.Time) {
+	retry, ok := errors.AsType[*weather.RetryError](err)
+	if !ok {
+		return
+	}
+
+	now := time.Now()
+	seconds := math.Ceil(retry.At.Sub(now).Seconds())
+	if seconds > 0 && seconds <= start.Sub(now).Seconds() {
+		w.Header().Set("Retry-After", strconv.Itoa(int(seconds)))
 	}
 }
 

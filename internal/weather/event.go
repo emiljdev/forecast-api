@@ -29,6 +29,21 @@ type Source interface {
 	Series(ctx context.Context, location Location) (Series, error)
 }
 
+type RetryError struct {
+	Err error
+	At  time.Time
+}
+
+// Error explains why the forecast is unavailable.
+func (e *RetryError) Error() string {
+	return e.Err.Error()
+}
+
+// Unwrap returns the cause of the failed lookup.
+func (e *RetryError) Unwrap() error {
+	return e.Err
+}
+
 // Valid reports whether both coordinates are finite and in range.
 func (l Location) Valid() bool {
 	return math.Abs(l.Latitude) <= 90 && math.Abs(l.Longitude) <= 180

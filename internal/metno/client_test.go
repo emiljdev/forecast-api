@@ -83,6 +83,7 @@ func TestRevalidationPreservesPublicationTime(t *testing.T) {
 func TestGlobalForecastExpiresBeforeNextCheck(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		sydney := weather.Location{Latitude: -33.8688, Longitude: 151.2093}
+		nextCheck := time.Now().Add(3 * time.Hour)
 		start := time.Now().Add(5 * time.Hour)
 		client := newClient(t, 2, func(*http.Request) http.Response {
 			return forecastResponse(start)
@@ -96,22 +97,20 @@ func TestGlobalForecastExpiresBeforeNextCheck(t *testing.T) {
 			t.Fatalf("after two hours: got %v, want stale forecast", err)
 		}
 
-		time.Sleep(time.Hour - time.Second)
+		time.Sleep(time.Until(nextCheck))
 		forecastAt(t, client, sydney, start)
 	})
 }
 
 func TestThrottlingPausesOtherVenues(t *testing.T) {
-	client := newClient(t, 1, func(*http.Request) http.Response {
-		return http.Response{StatusCode: http.StatusTooManyRequests, Body: http.NoBody}
-	})
+	synctest.Test(t, func(t *testing.T) {
+		throttled := http.Response{StatusCode: http.StatusTooManyRequests, Body: http.NoBody}
+		client := clientWithResponses(t, throttled)
+		bergen := weather.Location{Latitude: 60.39, Longitude: 5.32}
 
-	bergen := weather.Location{Latitude: 60.39, Longitude: 5.32}
-	for _, venue := range []weather.Location{oslo, bergen} {
-		if _, err := client.Series(t.Context(), venue); err == nil {
-			t.Fatalf("lookup for %v succeeded during throttling", venue)
-		}
-	}
+		checkRetryAt(t, client, oslo, time.Now().Add(30*time.Minute))
+		checkRetryAt(t, client, bergen, time.Now().Add(time.Minute))
+	})
 }
 
 func BenchmarkCachedEvent(b *testing.B) {

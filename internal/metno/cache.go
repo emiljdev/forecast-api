@@ -1,7 +1,6 @@
 package metno
 
 import (
-	"cmp"
 	"maps"
 	"time"
 
@@ -62,6 +61,7 @@ func (c *Client) beginRefresh(key venue) (cacheEntry, error) {
 	}
 	if !c.takeRequestToken(now) {
 		entry.refreshErr = errBusy
+		entry.nextCheck = now.Add(capacityRetryDelay)
 		return entry, nil
 	}
 
@@ -83,10 +83,17 @@ func (c *Client) makeCacheSpace(now time.Time) bool {
 	return len(c.entries) < maxLocations
 }
 
-func (entry cacheEntry) freshSeries() (weather.Series, error) {
+func (c *Client) freshSeries(entry cacheEntry) (weather.Series, error) {
 	if entry.series.Fresh() {
 		return entry.series, nil
 	}
+	if entry.refreshErr == nil {
+		return weather.Series{}, weather.ErrStale
+	}
 
-	return weather.Series{}, cmp.Or(entry.refreshErr, weather.ErrStale)
+	c.mu.Lock()
+	retryAt := later(entry.nextCheck, c.pausedUntil)
+	c.mu.Unlock()
+
+	return weather.Series{}, &weather.RetryError{Err: entry.refreshErr, At: retryAt}
 }
