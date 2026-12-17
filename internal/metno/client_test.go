@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/emiljdev/forecast-api/internal/api"
 	"github.com/emiljdev/forecast-api/internal/metno"
 	"github.com/emiljdev/forecast-api/internal/weather"
 )
@@ -42,6 +45,42 @@ func TestEventsAtOneVenueShareOneRequest(t *testing.T) {
 	if second.TemperatureC != -3.5 || second.WindSpeedMPS != 7.2 {
 		t.Errorf("second event: got %+v, want -3.5 °C and 7.2 m/s", second.Point)
 	}
+}
+
+func TestPeakTrafficSharesForecastsByVenue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const (
+			viewsPerSecond = 80
+			viewsPerVenue  = 8
+			seconds        = 10
+			totalViews     = seconds * viewsPerSecond
+			metLatency     = 50 * time.Millisecond
+		)
+
+		start := time.Now().UTC().Add(time.Hour)
+		client := newClient(t, totalViews/viewsPerVenue, func(*http.Request) http.Response {
+			time.Sleep(metLatency)
+			return forecastResponse(start)
+		})
+		handler := api.New(client, "MET Norway")
+
+		startParam := start.Format(time.RFC3339)
+		var views sync.WaitGroup
+		for i := range totalViews {
+			venue := i / viewsPerVenue
+			path := fmt.Sprintf("/v1/weather?lat=59&lon=%d&start=%s", venue, startParam)
+			views.Go(func() {
+				request := httptest.NewRequest(http.MethodGet, path, nil)
+				response := httptest.NewRecorder()
+				handler.ServeHTTP(response, request)
+				if response.Code != http.StatusOK {
+					t.Errorf("view %d: got HTTP %d, want 200: %s", i, response.Code, response.Body)
+				}
+			})
+			time.Sleep(time.Second / viewsPerSecond)
+		}
+		views.Wait()
+	})
 }
 
 func TestCancelingOneReaderKeepsTheSharedRequestAlive(t *testing.T) {
