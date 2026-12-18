@@ -2,22 +2,15 @@ package api
 
 import (
 	"errors"
-	"math"
 	"net/url"
 	"regexp"
-	"strconv"
-	"strings"
 	"time"
 
+	"github.com/emiljdev/forecast-api/internal/geo"
 	"github.com/emiljdev/forecast-api/internal/weather"
 )
 
-const decimalPlaces = 4
-
-var (
-	decimalDegrees = regexp.MustCompile(`^[+-]?\d+(\.\d+)?$`)
-	utcTimestamp   = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]00:00)$`)
-)
+var utcTimestamp = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]00:00)$`)
 
 func parseEvent(rawQuery string) (weather.Event, error) {
 	query, err := url.ParseQuery(rawQuery)
@@ -31,8 +24,8 @@ func parseEvent(rawQuery string) (weather.Event, error) {
 		}
 	}
 
-	lat, latOK := parseCoordinate(query.Get("lat"), 90)
-	lon, lonOK := parseCoordinate(query.Get("lon"), 180)
+	lat, latOK := geo.ParseDegrees(query.Get("lat"), 90)
+	lon, lonOK := geo.ParseDegrees(query.Get("lon"), 180)
 	if !latOK || !lonOK {
 		return weather.Event{}, weather.ErrInvalidLocation
 	}
@@ -59,26 +52,4 @@ func parseStart(value string) (time.Time, error) {
 	}
 
 	return start.UTC(), nil
-}
-
-func parseCoordinate(value string, limit float64) (float64, bool) {
-	if !decimalDegrees.MatchString(value) {
-		return 0, false
-	}
-
-	whole, fraction, _ := strings.Cut(value, ".")
-	if len(fraction) > decimalPlaces {
-		value = whole + "." + fraction[:decimalPlaces]
-	}
-
-	degrees, err := strconv.ParseFloat(value, 64)
-	if err != nil || math.Abs(degrees) > limit {
-		return 0, false
-	}
-
-	if math.Abs(degrees) == limit && strings.Trim(fraction, "0") != "" {
-		return 0, false
-	}
-
-	return degrees, true
 }

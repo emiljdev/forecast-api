@@ -16,6 +16,7 @@ Use Go 1.27 or later and golangci-lint v2.
 
 - `cmd/forecast-api` starts and stops the service.
 - `internal/api` handles HTTP requests and responses.
+- `internal/geo` parses coordinates and truncates them to four decimal places.
 - `internal/weather` owns the event rules and forecast selection.
 - `internal/metno` handles MET requests, caching and rate limits.
 
