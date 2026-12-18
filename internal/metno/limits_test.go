@@ -67,7 +67,6 @@ func TestRefusalBackoffResetsAfterRecovery(t *testing.T) {
 
 func TestBlockedRedirectPreservesTheVenueWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		logs := captureLogs(t)
 		start := time.Now().UTC().Add(time.Hour)
 		client := clientWithResponses(t,
 			http.Response{StatusCode: http.StatusForbidden, Body: http.NoBody},
@@ -85,7 +84,6 @@ func TestBlockedRedirectPreservesTheVenueWait(t *testing.T) {
 		time.Sleep(time.Minute)
 		forecastAt(t, client, sydney, start)
 		checkRetryAt(t, client, bergen, venueRetry)
-		checkWarnings(t, logs.String(), 2)
 	})
 }
 

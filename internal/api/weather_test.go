@@ -29,8 +29,8 @@ func TestWeatherResponseIncludesReadingAndAttribution(t *testing.T) {
 		return weather.NewSeries(published, checked, []weather.Point{point}), nil
 	})
 
-	response := getWeather(source, "lat=59.913999999999999&lon=-10.75009&start="+start.Format(time.RFC3339))
-	body := readResponse(t, response, http.StatusOK)
+	query := "lat=59.913999999999999&lon=-10.75009&start=" + start.Format(time.RFC3339)
+	body, _ := getWeather(t, source, query, http.StatusOK)
 
 	for field, want := range map[string]any{
 		"air_temperature_c": point.TemperatureC,
@@ -104,48 +104,34 @@ func TestForecastErrors(t *testing.T) {
 	now := time.Now().UTC()
 	start := now.Add(6 * time.Hour)
 	query := "lat=59&lon=10&start=" + start.Format(time.RFC3339)
-	stale := now.Add(-3 * time.Hour)
+	tooEarly := weather.NewSeries(now, now, []weather.Point{{Time: now}})
+	checked := now.Add(-3 * time.Hour)
+	stale := weather.NewSeries(checked, checked, []weather.Point{{Time: start}})
+	failure := errors.New("private upstream details")
 
 	for _, tc := range []struct {
-		name   string
 		series weather.Series
 		err    error
 		status int
 		code   string
 	}{
-		{
-			name:   "no nearby forecast",
-			series: weather.NewSeries(now, now, []weather.Point{{Time: now}}),
-			status: http.StatusNotFound,
-			code:   "no_forecast",
-		},
-		{
-			name:   "stale forecast",
-			series: weather.NewSeries(stale, stale, []weather.Point{{Time: start}}),
-			status: http.StatusNotFound,
-			code:   "recheck_pending",
-		},
-		{
-			name:   "source failure",
-			err:    errors.New("private upstream details"),
-			status: http.StatusServiceUnavailable,
-			code:   "forecast_unavailable",
-		},
+		{tooEarly, nil, http.StatusNotFound, "no_forecast"},
+		{stale, nil, http.StatusNotFound, "recheck_pending"},
+		{weather.Series{}, failure, http.StatusServiceUnavailable, "forecast_unavailable"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.code, func(t *testing.T) {
 			source := sourceFunc(func(weather.Location) (weather.Series, error) {
 				return tc.series, tc.err
 			})
 
-			response := getWeather(source, query)
-			body := readResponse(t, response, tc.status)
+			body, header := getWeather(t, source, query, tc.status)
 			if body["code"] != tc.code {
 				t.Errorf("got code %v, want %q", body["code"], tc.code)
 			}
 			if tc.err != nil && body["error"] != "forecast temporarily unavailable" {
 				t.Errorf("unexpected public error: %v", body["error"])
 			}
-			if got := response.Header().Get("Retry-After"); got != "" {
+			if got := header.Get("Retry-After"); got != "" {
 				t.Errorf("got Retry-After %q without a known retry time", got)
 			}
 		})
@@ -168,10 +154,9 @@ func TestRetryAfterRoundsUpWithoutPassingEventStart(t *testing.T) {
 			{delay, ""},
 			{2 * time.Second, "2"},
 		} {
-			start := now.Add(tc.untilStart).Format(time.RFC3339Nano)
-			response := getWeather(source, "lat=59&lon=10&start="+start)
-			readResponse(t, response, http.StatusServiceUnavailable)
-			if got := response.Header().Get("Retry-After"); got != tc.want {
+			query := "lat=59&lon=10&start=" + now.Add(tc.untilStart).Format(time.RFC3339Nano)
+			_, header := getWeather(t, source, query, http.StatusServiceUnavailable)
+			if got := header.Get("Retry-After"); got != tc.want {
 				t.Errorf("event in %v: got Retry-After %q, want %q", tc.untilStart, got, tc.want)
 			}
 		}
@@ -192,27 +177,22 @@ func checkInvalidQuery(t *testing.T, query string) {
 		return weather.Series{}, nil
 	})
 
-	response := getWeather(source, query)
-	body := readResponse(t, response, http.StatusBadRequest)
+	body, _ := getWeather(t, source, query, http.StatusBadRequest)
 	if body["code"] != "invalid_request" {
 		t.Errorf("%q: got code %v, want invalid_request", query, body["code"])
 	}
 }
 
-func getWeather(source weather.Source, query string) *httptest.ResponseRecorder {
+func getWeather(t *testing.T, source weather.Source, query string, status int) (map[string]any, http.Header) {
+	t.Helper()
+
 	handler := api.New(source, "Test provider")
 	request := httptest.NewRequest(http.MethodGet, "/v1/weather?"+query, nil)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 
-	return response
-}
-
-func readResponse(t *testing.T, response *httptest.ResponseRecorder, status int) map[string]any {
-	t.Helper()
-
 	if response.Code != status {
-		t.Fatalf("want HTTP %d, got %d: %s", status, response.Code, response.Body)
+		t.Fatalf("%q: got HTTP %d, want %d: %s", query, response.Code, status, response.Body)
 	}
 
 	if got := response.Header().Get("Content-Type"); got != "application/json" {
@@ -228,5 +208,5 @@ func readResponse(t *testing.T, response *httptest.ResponseRecorder, status int)
 		t.Fatal(err)
 	}
 
-	return body
+	return body, response.Header()
 }

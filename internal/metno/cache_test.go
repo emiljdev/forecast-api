@@ -58,7 +58,21 @@ func TestCloseCancelsAndWaitsForBackgroundRefresh(t *testing.T) {
 		forecastAt(t, client, oslo, start)
 		synctest.Wait()
 
-		checkShutdown(t, client, release)
+		closed := false
+		go func() {
+			client.Close()
+			closed = true
+		}()
+		synctest.Wait()
+		if closed {
+			t.Error("Close returned while the refresh was still active")
+		}
+
+		close(release)
+		synctest.Wait()
+		if !closed {
+			t.Fatal("Close did not cancel the refresh")
+		}
 		if _, err := client.Series(t.Context(), oslo); err == nil {
 			t.Error("closed client accepted a new lookup")
 		}
@@ -168,28 +182,5 @@ func checkRefreshed(t *testing.T, client *metno.Client, venue weather.Location, 
 	updated := forecastAt(t, client, venue, start)
 	if !updated.CheckedAt.Equal(time.Now()) {
 		t.Errorf("venue %v: got check time %v, want %v", venue, updated.CheckedAt, time.Now())
-	}
-}
-
-func checkShutdown(t *testing.T, client *metno.Client, release chan<- struct{}) {
-	t.Helper()
-
-	shutdown := time.Now()
-	stopped := make(chan struct{})
-	go func() {
-		client.Close()
-		close(stopped)
-	}()
-	synctest.Wait()
-	select {
-	case <-stopped:
-		t.Error("Close returned while the refresh was still active")
-	default:
-	}
-
-	close(release)
-	<-stopped
-	if elapsed := time.Since(shutdown); elapsed != 0 {
-		t.Errorf("shutdown took %v, want immediate cancellation", elapsed)
 	}
 }

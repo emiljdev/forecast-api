@@ -1,7 +1,7 @@
 PORT ?= 8080
 BINARY := bin/forecast-api
 
-.PHONY: build run test race fmt lint verify bench clean
+.PHONY: build run test race fmt lint verify clean
 
 build:
 	go build -o $(BINARY) ./cmd/forecast-api
@@ -25,9 +25,6 @@ lint:
 	go fix -diff ./...
 
 verify: lint test race build
-
-bench:
-	go test -run '^$$' -bench . -benchmem ./...
 
 clean:
 	rm -f $(BINARY)

@@ -21,7 +21,16 @@ func TestClientReusesConnectionForGzipForecasts(t *testing.T) {
 		if got := r.Header.Get("Accept-Encoding"); got != "gzip" {
 			t.Errorf("Accept-Encoding = %q, want gzip", got)
 		}
-		writeGzipForecast(t, w, start)
+
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Encoding", "gzip")
+		body := gzip.NewWriter(w)
+		if _, err := io.WriteString(body, forecastJSON(start)); err != nil {
+			t.Error(err)
+		}
+		if err := body.Close(); err != nil {
+			t.Error(err)
+		}
 	})
 
 	forecastAt(t, client, oslo, start)
@@ -95,18 +104,4 @@ func clientExpectingConnectionReuse(t *testing.T, serve http.HandlerFunc) *metno
 		}
 	})
 	return client
-}
-
-func writeGzipForecast(t *testing.T, w http.ResponseWriter, start time.Time) {
-	t.Helper()
-
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Content-Encoding", "gzip")
-	body := gzip.NewWriter(w)
-	if _, err := io.WriteString(body, forecastJSON(start)); err != nil {
-		t.Error(err)
-	}
-	if err := body.Close(); err != nil {
-		t.Error(err)
-	}
 }

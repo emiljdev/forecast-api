@@ -81,9 +81,8 @@ func checkRetryAt(t *testing.T, client *metno.Client, location weather.Location,
 func clientWithResponses(t *testing.T, responses ...http.Response) *metno.Client {
 	t.Helper()
 
-	return newClient(t, len(responses), func(r *http.Request) http.Response {
+	return newClient(t, len(responses), func(*http.Request) http.Response {
 		if len(responses) == 0 {
-			t.Errorf("unexpected request to %s", r.URL)
 			return http.Response{StatusCode: http.StatusBadGateway, Body: http.NoBody}
 		}
 

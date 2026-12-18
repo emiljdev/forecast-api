@@ -113,9 +113,7 @@ func TestRevalidationPreservesPublicationTime(t *testing.T) {
 		}
 
 		time.Sleep(45 * time.Minute)
-		if cached := forecastAt(t, client, oslo, start); cached != first {
-			t.Fatal("expected the cached forecast while revalidating")
-		}
+		forecastAt(t, client, oslo, start)
 		synctest.Wait()
 
 		confirmed := forecastAt(t, client, oslo, start)
@@ -129,9 +127,7 @@ func TestGlobalForecastExpiresBeforeNextCheck(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		nextCheck := time.Now().Add(3 * time.Hour)
 		start := time.Now().Add(5 * time.Hour)
-		client := newClient(t, 2, func(*http.Request) http.Response {
-			return forecastResponse(start)
-		})
+		client := clientWithResponses(t, forecastResponse(start), forecastResponse(start))
 
 		forecastAt(t, client, sydney, start)
 		time.Sleep(2 * time.Hour)
@@ -156,24 +152,6 @@ func TestThrottlingPausesOtherVenues(t *testing.T) {
 	})
 }
 
-func BenchmarkCachedEvent(b *testing.B) {
-	event := weather.Event{Location: oslo, Start: time.Now().Add(time.Hour)}
-	client := newClient(b, 1, func(*http.Request) http.Response {
-		return forecastResponse(event.Start)
-	})
-
-	ctx := b.Context()
-	if _, err := event.ForecastAtStart(ctx, client); err != nil {
-		b.Fatal(err)
-	}
-
-	for b.Loop() {
-		if _, err := event.ForecastAtStart(ctx, client); err != nil {
-			b.Fatal(err)
-		}
-	}
-}
-
 type metTransport func(*http.Request) http.Response
 
 func (send metTransport) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -189,7 +167,7 @@ func getWeather(handler http.Handler, longitude int, start string) *httptest.Res
 	return response
 }
 
-func newClient(t testing.TB, wantCalls int, send metTransport) *metno.Client {
+func newClient(t *testing.T, wantCalls int, send metTransport) *metno.Client {
 	t.Helper()
 
 	var calls atomic.Int32

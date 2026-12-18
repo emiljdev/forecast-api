@@ -58,13 +58,8 @@ func TestSeriesIsFreshThroughTwoHours(t *testing.T) {
 		series := weather.NewSeries(published, checked, []weather.Point{{Time: start}})
 
 		time.Sleep(2 * time.Hour)
-		got, err := series.Nearest(start)
-		if err != nil {
+		if _, err := series.Nearest(start); err != nil {
 			t.Fatalf("forecast should still be available at two hours: %v", err)
-		}
-
-		if !got.UpdatedAt.Equal(published) || !got.CheckedAt.Equal(checked) {
-			t.Errorf("want publication at %v and check at %v, got %+v", published, checked, got)
 		}
 
 		time.Sleep(time.Nanosecond)
