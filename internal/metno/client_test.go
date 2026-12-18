@@ -68,11 +68,8 @@ func TestPeakTrafficSharesForecastsByVenue(t *testing.T) {
 		var views sync.WaitGroup
 		for i := range totalViews {
 			venue := i / viewsPerVenue
-			path := fmt.Sprintf("/v1/weather?lat=59&lon=%d&start=%s", venue, startParam)
 			views.Go(func() {
-				request := httptest.NewRequest(http.MethodGet, path, nil)
-				response := httptest.NewRecorder()
-				handler.ServeHTTP(response, request)
+				response := getWeather(handler, venue, startParam)
 				if response.Code != http.StatusOK {
 					t.Errorf("view %d: got HTTP %d, want 200: %s", i, response.Code, response.Body)
 				}
@@ -182,6 +179,14 @@ type metTransport func(*http.Request) http.Response
 func (send metTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	response := send(r)
 	return &response, nil
+}
+
+func getWeather(handler http.Handler, longitude int, start string) *httptest.ResponseRecorder {
+	path := fmt.Sprintf("/v1/weather?lat=59&lon=%d&start=%s", longitude, start)
+	request := httptest.NewRequest(http.MethodGet, path, nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	return response
 }
 
 func newClient(t testing.TB, wantCalls int, send metTransport) *metno.Client {

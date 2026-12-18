@@ -2,10 +2,13 @@ package metno_test
 
 import (
 	"net/http"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/emiljdev/forecast-api/internal/api"
 	"github.com/emiljdev/forecast-api/internal/metno"
 	"github.com/emiljdev/forecast-api/internal/weather"
 )
@@ -64,7 +67,7 @@ func TestCloseCancelsAndWaitsForBackgroundRefresh(t *testing.T) {
 
 func TestNewVenuesLeaveCapacityForTwoRefreshes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		start := time.Now().Add(3 * time.Hour)
+		start := time.Now().UTC().Add(3 * time.Hour)
 		client := newClient(t, 6, func(*http.Request) http.Response {
 			return forecastResponse(start)
 		})
@@ -72,9 +75,7 @@ func TestNewVenuesLeaveCapacityForTwoRefreshes(t *testing.T) {
 		forecastAt(t, client, bergen, start)
 
 		time.Sleep(time.Hour)
-		forecastAt(t, client, weather.Location{Latitude: 60, Longitude: 10}, start)
-		forecastAt(t, client, weather.Location{Latitude: 60, Longitude: 11}, start)
-		checkRetryAt(t, client, weather.Location{Latitude: 60, Longitude: 12}, time.Now().Add(time.Second))
+		checkNewVenueBurst(t, client, start)
 
 		forecastAt(t, client, oslo, start)
 		forecastAt(t, client, bergen, start)
@@ -119,6 +120,32 @@ func TestCleanupKeepsRecentlyDueVenuesEligibleForRefresh(t *testing.T) {
 			t.Errorf("expected a conditional refresh after cleanup, got %+v", renewed)
 		}
 	})
+}
+
+func checkNewVenueBurst(t *testing.T, client *metno.Client, start time.Time) {
+	t.Helper()
+
+	handler := api.New(client, "MET Norway")
+	startParam := start.Format(time.RFC3339)
+	var served atomic.Int32
+	var views sync.WaitGroup
+	for venue := range 80 {
+		views.Go(func() {
+			response := getWeather(handler, venue, startParam)
+			if response.Code == http.StatusOK {
+				served.Add(1)
+				return
+			}
+			retry := response.Header().Get("Retry-After")
+			if response.Code != http.StatusServiceUnavailable || retry != "1" {
+				t.Errorf("venue %d: got HTTP %d, Retry-After %q, want 503 and 1", venue, response.Code, retry)
+			}
+		})
+	}
+	views.Wait()
+	if got := served.Load(); got != 2 {
+		t.Errorf("served %d new venues, want 2", got)
+	}
 }
 
 func clientWithRefresh(t *testing.T, start time.Time, refresh metTransport) *metno.Client {

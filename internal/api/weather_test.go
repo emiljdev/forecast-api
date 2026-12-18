@@ -50,10 +50,14 @@ func TestInvalidQueryParameters(t *testing.T) {
 	const venue = "lat=59&lon=10"
 	start := "&start=" + time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
 
+	checkInvalidQuery(t, "lon=10"+start)
 	checkInvalidQuery(t, "lat=59"+start)
 	checkInvalidQuery(t, venue)
+
 	checkInvalidQuery(t, venue+"&lat=60"+start)
+	checkInvalidQuery(t, venue+"&lon=11"+start)
 	checkInvalidQuery(t, venue+start+start)
+
 	checkInvalidQuery(t, "lat=%zz&lon=10"+start)
 	checkInvalidQuery(t, venue+start+"&lat=%zz")
 }

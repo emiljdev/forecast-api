@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
@@ -92,6 +93,11 @@ func (c *Client) requestForecast(ctx context.Context, address string, entry *cac
 }
 
 func (c *Client) closeResponse(resp *http.Response) {
+	const maxDrainBytes = 64 << 10
+	if resp.StatusCode >= http.StatusBadRequest && resp.ContentLength <= maxDrainBytes {
+		_, _ = io.CopyN(io.Discard, resp.Body, maxDrainBytes)
+	}
+
 	if err := resp.Body.Close(); err != nil {
 		c.warnings.closeFailed.Do(func() { slog.Warn("failed to close MET response") })
 	}
